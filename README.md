@@ -6,10 +6,11 @@ in a window and in the terminal:
 - **xprism-control-panel**, a small GTK 4 application
 - **xprismctl**, the same from the command line
 
-Both are plain C on top of one small library (`lib/xpctl.c`, about 800
-lines) that speaks to the server with xcb. They change the server while
-it runs; nothing is stored. To keep a setting, put it in `xorg.conf` or the
-namespace configuration file.
+Both are plain C on top of one small library (`lib/xpctl.c`) that speaks
+to the server with xcb. They change the server while it runs. The display
+layout can be kept (`~/.config/xprism/displays.conf`, put back at login);
+other settings last until the server stops, so to keep one, put it in
+`xorg.conf` or the namespace configuration file.
 
 | Displays | Namespaces |
 |---|---|
@@ -20,7 +21,10 @@ namespace configuration file.
 | | Control panel | xprismctl |
 |---|---|---|
 | HDR, EDR and wide gamut per output | Displays | `displays`, `display OUTPUT edr on` |
-| Resolution, refresh rate, position, rotation, primary | Displays (asks to keep, else goes back in 15 s) | `modes OUTPUT`, `display DP-1 mode 1920x1080@240`, `display OUTPUT position X Y` |
+| Resolution, refresh rate, position, rotation | Displays (asks to keep, else goes back in 15 s) | `modes OUTPUT`, `display DP-1 mode 1920x1080@240`, `display OUTPUT position X Y` |
+| Arrangement: monitors dragged into place, snapping to each other | Displays | `display OUTPUT position X Y` |
+| Mirror or extend | Displays: Extend / Mirror | `displays mirror`, `displays extend` |
+| Main display (panels and new windows go there) | Displays: Make this the main display (set at once) | `display OUTPUT primary` |
 | Remember the layout (restored at login) | Displays: Keep | `displays save`, `displays restore` |
 | Namespaces: create, delete, permissions | Namespaces | `namespaces`, `namespace create`, `grant`, `revoke` |
 | Connected applications and what they may do | Apps | `apps` |
@@ -36,7 +40,7 @@ permissions.
 
 ```sh
 $ xprismctl status
-server       XPrism 26.11.01
+server       XPrism 26.11.02
 compositor   built in (XPRISM-SCENE)
 colour       managed (XPRISM-COLOR)
 namespaces   on (X-NAMESPACE 1.2)
