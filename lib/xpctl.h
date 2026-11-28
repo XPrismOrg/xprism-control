@@ -103,10 +103,18 @@ void xpctl_layout_size(const xpctl_layout *l, int *w, int *h);
 
 /* Moves list[i] to x, y (screen pixels), as dragging it in a picture of
    the layout does: an edge within snap pixels of another enabled
-   output's edge (side by side, or lined up) snaps to it. Then every
+   output's edge (side by side, or lined up) snaps to it, and one left
+   apart from all others is moved against the nearest. Then every
    enabled output is shifted so the layout starts at 0, 0. Only changes
    the list; xpctl_layout_apply sets it. */
 void xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap);
+
+/* Where xpctl_layout_place would put list[i] dropped at x, y, before the
+   shift to 0, 0: snapped to the others' edges and, if it would touch
+   none of them, moved against the nearest one (a gap leaves the pointer
+   no way across). For showing the drop while dragging. */
+void xpctl_layout_snap(const xpctl_layout *list, int n, int i, int x, int y, int snap,
+                       int *sx, int *sy);
 
 /* Extend: the enabled outputs side by side, left to right, the primary
    first and then as they were (by x, then name), tops lined up. Only

@@ -414,12 +414,25 @@ arrange_begin(GtkGestureDrag *g, double px, double py, gpointer data)
     arr_dx = arr_dy = 0;
 }
 
+/* snap within about this many widget pixels */
+#define ARRANGE_SNAP 24.0
+
 static void
 arrange_update(GtkGestureDrag *g, double dx, double dy, gpointer data)
 {
     (void) g; (void) data;
-    arr_dx = dx;
-    arr_dy = dy;
+    int i = arr_drag;
+    if (i < 0 || i >= arr_n)
+        return;
+    int width = gtk_widget_get_width(arrange_area), height = gtk_widget_get_height(arrange_area);
+    double scale, ox, oy;
+    arrange_map(width, height, &scale, &ox, &oy);
+    /* show where it would land: snapped, against the others */
+    int sx, sy;
+    xpctl_layout_snap(arr, arr_n, i, arr[i].x + (int) (dx / scale),
+                      arr[i].y + (int) (dy / scale), (int) (ARRANGE_SNAP / scale), &sx, &sy);
+    arr_dx = (sx - arr[i].x) * scale;
+    arr_dy = (sy - arr[i].y) * scale;
     gtk_widget_queue_draw(arrange_area);
 }
 
@@ -436,9 +449,8 @@ arrange_end(GtkGestureDrag *g, double dx, double dy, gpointer data)
     arrange_map(width, height, &scale, &ox, &oy);
     xpctl_layout *before = g_memdup2(arr, arr_n * sizeof(*arr));
     xpctl_layout *after = g_memdup2(arr, arr_n * sizeof(*arr));
-    /* snap within about 12 widget pixels */
     xpctl_layout_place(after, arr_n, i, arr[i].x + (int) (dx / scale),
-                       arr[i].y + (int) (dy / scale), (int) (12 / scale));
+                       arr[i].y + (int) (dy / scale), (int) (ARRANGE_SNAP / scale));
     /* only what moved */
     xpctl_layout *moved = g_new(xpctl_layout, arr_n);
     int nm = 0;

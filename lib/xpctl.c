@@ -1544,9 +1544,28 @@ snap_to(int v, const int *cand, int ncand, int snap)
     return best;
 }
 
-void
-xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap)
+/* do the rectangles touch or overlap (sharing at least a corner line)? */
+static bool
+touches(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh)
 {
+    return ax <= bx + bw && bx <= ax + aw && ay <= by + bh && by <= ay + ah &&
+           /* only a corner in common does not count: the pointer cannot
+              cross there */
+           !((ax + aw == bx || bx + bw == ax) && (ay + ah == by || by + bh == ay));
+}
+
+static long
+clampl(long v, long lo, long hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+void
+xpctl_layout_snap(const xpctl_layout *list, int n, int i, int x, int y, int snap,
+                  int *sx, int *sy)
+{
+    *sx = x;
+    *sy = y;
     if (i < 0 || i >= n)
         return;
     int w, h;
@@ -1569,8 +1588,74 @@ xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap)
         cy[nc + 3] = list[j].y + oh - h;
         nc += 4;
     }
-    list[i].x = snap_to(x, cx, nc, snap);
-    list[i].y = snap_to(y, cy, nc, snap);
+    if (!nc)
+        return;
+    x = snap_to(x, cx, nc, snap);
+    y = snap_to(y, cy, nc, snap);
+
+    bool touching = false;
+    for (int j = 0; j < n && !touching; j++) {
+        if (j == i || !list[j].enabled)
+            continue;
+        int ow, oh;
+        xpctl_layout_size(&list[j], &ow, &oh);
+        touching = touches(x, y, w, h, list[j].x, list[j].y, ow, oh);
+    }
+    if (!touching) {
+        /* against the nearest side of the nearest output, sliding along
+           it no further than lined up with one of its ends: they share
+           as much edge as they can */
+        long best = -1;
+        int bx = x, by = y;
+        for (int j = 0; j < n; j++) {
+            if (j == i || !list[j].enabled)
+                continue;
+            int ox = list[j].x, oy = list[j].y, ow, oh;
+            xpctl_layout_size(&list[j], &ow, &oh);
+            int ylo = oy < oy + oh - h ? oy : oy + oh - h, yhi = oy + (oh - h > 0 ? oh - h : 0);
+            int xlo = ox < ox + ow - w ? ox : ox + ow - w, xhi = ox + (ow - w > 0 ? ow - w : 0);
+            if (yhi < ylo)
+                yhi = ylo;
+            if (xhi < xlo)
+                xhi = xlo;
+            /* (taller than it: from bottoms lined up to tops lined up) */
+            if (h > oh) {
+                ylo = oy + oh - h;
+                yhi = oy;
+            }
+            if (w > ow) {
+                xlo = ox + ow - w;
+                xhi = ox;
+            }
+            int cand[4][2] = {
+                { ox + ow, (int) clampl(y, ylo, yhi) },     /* right */
+                { ox - w, (int) clampl(y, ylo, yhi) },      /* left */
+                { (int) clampl(x, xlo, xhi), oy + oh },     /* below */
+                { (int) clampl(x, xlo, xhi), oy - h },      /* above */
+            };
+            for (int c = 0; c < 4; c++) {
+                long dx = cand[c][0] - x, dy = cand[c][1] - y;
+                long d = dx * dx + dy * dy;
+                if (best < 0 || d < best) {
+                    best = d;
+                    bx = cand[c][0];
+                    by = cand[c][1];
+                }
+            }
+        }
+        x = bx;
+        y = by;
+    }
+    *sx = x;
+    *sy = y;
+}
+
+void
+xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap)
+{
+    if (i < 0 || i >= n)
+        return;
+    xpctl_layout_snap(list, n, i, x, y, snap, &list[i].x, &list[i].y);
 
     int minx = 0, miny = 0;
     bool first = true;
