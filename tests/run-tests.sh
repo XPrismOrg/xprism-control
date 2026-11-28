@@ -89,6 +89,7 @@ check saved-file        "^screen 1280x720@59\.8[0-9] \+0\+0 rotate 0 primary$" c
 check moved-away        "^screen +1280x800"                   "$ctl" displays
 check restore           "restored from"                       "$ctl" displays restore
 check restored          "^screen +1280x720 60 Hz"             "$ctl" displays
+fails_with mirror-one 1  "mirroring needs two displays"      "$ctl" displays mirror
 fails_with no-rotate 1  "cannot be rotated 90 degrees"        "$ctl" display screen rotate left
 fails_with sandbox-mode 1 "RandR is not available|not allowed"                     env XAUTHORITY="$tmp/box" "$ctl" display screen mode 1280x800
 check sandbox-unchanged "^screen +1280x720 60 Hz"             "$ctl" displays

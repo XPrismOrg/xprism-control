@@ -65,6 +65,21 @@ main(void)
     xpctl_layout_place(e, 1, 0, 300, 200, 50);
     assert(e[0].x == 0 && e[0].y == 0);
 
+    /* extend: primary first, then left to right, tops lined up */
+    xpctl_layout f[3] = { mon("HDMI-2", 1920, 1080, 0, 0), mon("DP-4", 2560, 1440, 0, 0),
+                          mon("OFF", 800, 600, 9, 9) };
+    f[1].primary = true;
+    f[2].enabled = false;
+    assert(!xpctl_layout_mirrored(f, 3));       /* same place, other sizes */
+    xpctl_layout g[2] = { mon("A", 1920, 1080, 0, 0), mon("B", 1920, 1080, 0, 0) };
+    assert(xpctl_layout_mirrored(g, 2));
+    xpctl_layout_extend(f, 3);
+    assert(f[1].x == 0 && f[0].x == 2560 && f[0].y == 0);
+    assert(f[2].x == 9);                        /* off: untouched */
+    assert(!xpctl_layout_mirrored(f, 3));
+    /* one display is not "mirrored" */
+    assert(!xpctl_layout_mirrored(e, 1));
+
     puts("layout: ok");
     return 0;
 }
