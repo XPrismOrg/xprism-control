@@ -220,6 +220,31 @@ refresh_displays_idle(gpointer data)
 
 /* changes one output: takes the layout now, lets edit() change the
    output's entry, applies it, and asks to keep it */
+/* applies apply[0..napply) to the layout before (n outputs, as it is
+   now) and asks to keep it */
+static void
+apply_confirmed(const xpctl_layout *before, int n, const xpctl_layout *apply, int napply)
+{
+    if (xpctl_layout_apply(x, apply, napply) < 0) {
+        show_error(xpctl_error(x));
+    } else {
+        clear_error();
+        if (!undo_layout) {     /* several changes: back to before the first */
+            undo_layout = malloc(n * sizeof(*before));
+            if (undo_layout) {
+                memcpy(undo_layout, before, n * sizeof(*before));
+                undo_n = n;
+            }
+        }
+        confirm_left = CONFIRM_SECONDS;
+        confirm_text();
+        gtk_widget_set_visible(confirm_bar, TRUE);
+        if (!confirm_timer)
+            confirm_timer = g_timeout_add_seconds(1, on_confirm_tick, NULL);
+    }
+    g_idle_add(refresh_displays_idle, NULL);
+}
+
 static void
 change_output(const char *name, void (*edit)(xpctl_layout *l, gpointer arg), gpointer arg)
 {
@@ -240,27 +265,176 @@ change_output(const char *name, void (*edit)(xpctl_layout *l, gpointer arg), gpo
     }
     xpctl_layout *before = g_memdup2(l, n * sizeof(*l));
     edit(mine, arg);
-    if (xpctl_layout_apply(x, mine, 1) < 0) {
-        show_error(xpctl_error(x));
-        g_free(before);
-    } else {
-        clear_error();
-        if (!undo_layout) {     /* several changes: back to before the first */
-            undo_layout = malloc(n * sizeof(*l));
-            if (undo_layout) {
-                memcpy(undo_layout, before, n * sizeof(*l));
-                undo_n = n;
-            }
-        }
-        g_free(before);
-        confirm_left = CONFIRM_SECONDS;
-        confirm_text();
-        gtk_widget_set_visible(confirm_bar, TRUE);
-        if (!confirm_timer)
-            confirm_timer = g_timeout_add_seconds(1, on_confirm_tick, NULL);
-    }
+    apply_confirmed(before, n, mine, 1);
+    g_free(before);
     free(l);
-    g_idle_add(refresh_displays_idle, NULL);
+}
+
+/* ---- the arrangement: a box per monitor, dragged into place -------- */
+
+static GtkWidget *arrange_area;
+static xpctl_layout *arr;       /* the layout drawn (copy) */
+static int arr_n;
+static int arr_drag = -1;       /* the box being dragged */
+static double arr_dx, arr_dy;   /* how far, in widget pixels */
+
+/* how the screen maps into the widget: scale and offset */
+static void
+arrange_map(int width, int height, double *scale, double *ox, double *oy)
+{
+    int bw = 1, bh = 1;
+    for (int i = 0; i < arr_n; i++) {
+        if (!arr[i].enabled)
+            continue;
+        int w, h;
+        xpctl_layout_size(&arr[i], &w, &h);
+        if (arr[i].x + w > bw)
+            bw = arr[i].x + w;
+        if (arr[i].y + h > bh)
+            bh = arr[i].y + h;
+    }
+    /* room around it to drag a box beside the others */
+    double sx = (width - 40.0) / (bw * 1.6), sy = (height - 30.0) / (bh * 1.6);
+    *scale = sx < sy ? sx : sy;
+    *ox = (width - bw * *scale) / 2;
+    *oy = (height - bh * *scale) / 2;
+}
+
+static void
+arrange_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
+{
+    (void) data;
+    GdkRGBA fg;
+    gtk_widget_get_color(GTK_WIDGET(area), &fg);
+    double scale, ox, oy;
+    arrange_map(width, height, &scale, &ox, &oy);
+    for (int pass = 0; pass < 2; pass++)        /* the dragged box on top */
+        for (int i = 0; i < arr_n; i++) {
+            if (!arr[i].enabled || (i == arr_drag) != (pass == 1))
+                continue;
+            int w, h;
+            xpctl_layout_size(&arr[i], &w, &h);
+            double bx = ox + arr[i].x * scale + 2, by = oy + arr[i].y * scale + 2;
+            double bw = w * scale - 4, bh = h * scale - 4;
+            if (i == arr_drag) {
+                bx += arr_dx;
+                by += arr_dy;
+            }
+            double r = 6;
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, bx + bw - r, by + r, r, -G_PI / 2, 0);
+            cairo_arc(cr, bx + bw - r, by + bh - r, r, 0, G_PI / 2);
+            cairo_arc(cr, bx + r, by + bh - r, r, G_PI / 2, G_PI);
+            cairo_arc(cr, bx + r, by + r, r, G_PI, 3 * G_PI / 2);
+            cairo_close_path(cr);
+            /* the main display a little stronger */
+            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, arr[i].primary ? 0.85 : 0.55);
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, 1);
+            cairo_set_line_width(cr, i == arr_drag ? 3 : 1.5);
+            cairo_stroke(cr);
+
+            char *title = g_strdup(arr[i].monitor[0] ? arr[i].monitor : arr[i].name);
+            char *sub = arr[i].monitor[0]
+                ? g_strdup_printf("%s · %d×%d", arr[i].name, arr[i].width, arr[i].height)
+                : g_strdup_printf("%d×%d", arr[i].width, arr[i].height);
+            cairo_text_extents_t te;
+            cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                                   CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 14);
+            cairo_text_extents(cr, title, &te);
+            cairo_set_source_rgba(cr, 1, 1, 1, 1);
+            cairo_move_to(cr, bx + (bw - te.width) / 2 - te.x_bearing, by + bh / 2 - 2);
+            cairo_show_text(cr, title);
+            cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                                   CAIRO_FONT_WEIGHT_NORMAL);
+            cairo_set_font_size(cr, 11);
+            cairo_text_extents(cr, sub, &te);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.85);
+            cairo_move_to(cr, bx + (bw - te.width) / 2 - te.x_bearing, by + bh / 2 + 14);
+            cairo_show_text(cr, sub);
+            g_free(title);
+            g_free(sub);
+        }
+    (void) fg;
+}
+
+static void
+arrange_begin(GtkGestureDrag *g, double px, double py, gpointer data)
+{
+    (void) data;
+    int width = gtk_widget_get_width(arrange_area), height = gtk_widget_get_height(arrange_area);
+    double scale, ox, oy;
+    arrange_map(width, height, &scale, &ox, &oy);
+    arr_drag = -1;
+    for (int i = 0; i < arr_n; i++) {
+        if (!arr[i].enabled)
+            continue;
+        int w, h;
+        xpctl_layout_size(&arr[i], &w, &h);
+        double bx = ox + arr[i].x * scale, by = oy + arr[i].y * scale;
+        if (px >= bx && px < bx + w * scale && py >= by && py < by + h * scale)
+            arr_drag = i;
+    }
+    if (arr_drag < 0)
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+    arr_dx = arr_dy = 0;
+}
+
+static void
+arrange_update(GtkGestureDrag *g, double dx, double dy, gpointer data)
+{
+    (void) g; (void) data;
+    arr_dx = dx;
+    arr_dy = dy;
+    gtk_widget_queue_draw(arrange_area);
+}
+
+static void
+arrange_end(GtkGestureDrag *g, double dx, double dy, gpointer data)
+{
+    (void) g; (void) data;
+    int i = arr_drag;
+    arr_drag = -1;
+    if (i < 0 || i >= arr_n)
+        return;
+    int width = gtk_widget_get_width(arrange_area), height = gtk_widget_get_height(arrange_area);
+    double scale, ox, oy;
+    arrange_map(width, height, &scale, &ox, &oy);
+    xpctl_layout *before = g_memdup2(arr, arr_n * sizeof(*arr));
+    xpctl_layout *after = g_memdup2(arr, arr_n * sizeof(*arr));
+    /* snap within about 12 widget pixels */
+    xpctl_layout_place(after, arr_n, i, arr[i].x + (int) (dx / scale),
+                       arr[i].y + (int) (dy / scale), (int) (12 / scale));
+    /* only what moved */
+    xpctl_layout *moved = g_new(xpctl_layout, arr_n);
+    int nm = 0;
+    for (int j = 0; j < arr_n; j++)
+        if (after[j].enabled && (after[j].x != before[j].x || after[j].y != before[j].y))
+            moved[nm++] = after[j];
+    if (nm)
+        apply_confirmed(before, arr_n, moved, nm);
+    else
+        gtk_widget_queue_draw(arrange_area);    /* back where it was */
+    g_free(moved);
+    g_free(after);
+    g_free(before);
+}
+
+static GtkWidget *
+arrange_widget(void)
+{
+    arrange_area = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(arrange_area), 220);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(arrange_area), arrange_draw, NULL, NULL);
+    GtkGesture *drag = gtk_gesture_drag_new();
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(arrange_begin), NULL);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(arrange_update), NULL);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(arrange_end), NULL);
+    gtk_widget_add_controller(arrange_area, GTK_EVENT_CONTROLLER(drag));
+    GtkWidget *frame = gtk_frame_new(NULL);
+    gtk_frame_set_child(GTK_FRAME(frame), arrange_area);
+    return frame;
 }
 
 typedef struct {
@@ -555,6 +729,19 @@ refresh_displays(void)
     xpctl_layout *lay = NULL;
     int nlay = 0;
     xpctl_layout_get(x, &lay, &nlay);
+    g_free(arr);
+    arr = lay ? g_memdup2(lay, nlay * sizeof(*lay)) : NULL;
+    arr_n = lay ? nlay : 0;
+    arr_drag = -1;
+    if (arrange_area) {
+        int on = 0;
+        for (int j = 0; j < arr_n; j++)
+            on += arr[j].enabled;
+        gtk_widget_set_tooltip_text(arrange_area, on > 1
+            ? "Drag a monitor to where it stands; it snaps to the edges of the others"
+            : NULL);
+        gtk_widget_queue_draw(arrange_area);
+    }
     for (int i = 0; i < n; i++) {
         if (!o[i].connected)
             continue;
@@ -577,6 +764,12 @@ refresh_displays(void)
         for (int j = 0; j < nlay; j++)
             if (!strcmp(lay[j].name, o[i].name))
                 l = &lay[j];
+        if (l && l->monitor[0]) {
+            char *named = g_strdup_printf("%s · %s", l->monitor,
+                                          gtk_label_get_text(GTK_LABEL(headlabel)));
+            gtk_label_set_text(GTK_LABEL(headlabel), named);
+            g_free(named);
+        }
         GtkWidget *on = NULL;
         if (l) {
             on = named(gtk_switch_new(), o[i].name, NULL);
@@ -1068,7 +1261,10 @@ activate(GtkApplication *app, gpointer data)
     gtk_widget_set_visible(confirm_bar, FALSE);
     gtk_box_append(GTK_BOX(d), confirm_bar);
     displays_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_box_append(GTK_BOX(d), scrolled(displays_box));
+    GtkWidget *dcol = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_box_append(GTK_BOX(dcol), arrange_widget());
+    gtk_box_append(GTK_BOX(dcol), displays_box);
+    gtk_box_append(GTK_BOX(d), scrolled(dcol));
     gtk_stack_add_titled(GTK_STACK(stack), d, "displays", "Displays");
 
     gtk_stack_add_titled(GTK_STACK(stack), namespaces_page(), "namespaces", "Namespaces");

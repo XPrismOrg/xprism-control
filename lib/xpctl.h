@@ -90,10 +90,23 @@ typedef struct {
                                    as RandR (xrandr: normal, left, inverted,
                                    right) */
     bool primary;
+    char monitor[32];           /* the monitor's name from its EDID, e.g.
+                                   "27G2G8"; empty if it does not say */
 } xpctl_layout;
 
 /* The connected outputs as they are now. *list is malloc'd; free() it. */
 int xpctl_layout_get(xpctl *x, xpctl_layout **list, int *n);
+
+/* The size output l takes on the screen: its mode, turned by its
+   rotation. */
+void xpctl_layout_size(const xpctl_layout *l, int *w, int *h);
+
+/* Moves list[i] to x, y (screen pixels), as dragging it in a picture of
+   the layout does: an edge within snap pixels of another enabled
+   output's edge (side by side, or lined up) snaps to it. Then every
+   enabled output is shifted so the layout starts at 0, 0. Only changes
+   the list; xpctl_layout_apply sets it. */
+void xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap);
 
 /* Sets the listed outputs; outputs not listed keep what they have. The
    screen is resized to fit. Refuses to turn every output off. */
