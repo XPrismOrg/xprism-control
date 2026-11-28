@@ -334,7 +334,30 @@ arrange_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer 
             cairo_set_line_width(cr, i == arr_drag ? 3 : 1.5);
             cairo_stroke(cr);
 
-            char *title = g_strdup(arr[i].monitor[0] ? arr[i].monitor : arr[i].name);
+            /* a box another one covers exactly (mirrored): drawn once,
+               with both names */
+            bool covered = false;
+            GString *names = g_string_new(NULL);
+            for (int j = 0; j < arr_n; j++) {
+                if (!arr[j].enabled || j == arr_drag)
+                    continue;
+                int jw, jh;
+                xpctl_layout_size(&arr[j], &jw, &jh);
+                if (arr[j].x != arr[i].x || arr[j].y != arr[i].y || jw != w || jh != h)
+                    continue;
+                if (j < i && i != arr_drag)
+                    covered = true;
+                g_string_append_printf(names, "%s%s", names->len ? " = " : "",
+                                       arr[j].monitor[0] ? arr[j].monitor : arr[j].name);
+            }
+            if (covered) {
+                g_string_free(names, TRUE);
+                continue;
+            }
+            char *title = i == arr_drag || !names->len
+                ? g_strdup(arr[i].monitor[0] ? arr[i].monitor : arr[i].name)
+                : g_strdup(names->str);
+            g_string_free(names, TRUE);
             char *sub = arr[i].monitor[0]
                 ? g_strdup_printf("%s · %d×%d", arr[i].name, arr[i].width, arr[i].height)
                 : g_strdup_printf("%d×%d", arr[i].width, arr[i].height);
@@ -421,9 +444,88 @@ arrange_end(GtkGestureDrag *g, double dx, double dy, gpointer data)
     g_free(before);
 }
 
+/* Another program (the desktop's display settings, xrandr) may change
+   the layout: look every two seconds and redraw the page if it did, but
+   not under a drag. */
+static bool
+layout_same(const xpctl_layout *a, const xpctl_layout *b)
+{
+    return !strcmp(a->name, b->name) && a->enabled == b->enabled && a->width == b->width &&
+           a->height == b->height && (int) (a->refresh * 10) == (int) (b->refresh * 10) &&
+           a->x == b->x && a->y == b->y && a->rotation == b->rotation &&
+           a->primary == b->primary;
+}
+
+static gboolean
+on_layout_watch(gpointer data)
+{
+    (void) data;
+    if (arr_drag >= 0)
+        return G_SOURCE_CONTINUE;
+    xpctl_layout *l;
+    int n;
+    if (xpctl_layout_get(x, &l, &n) < 0)
+        return G_SOURCE_CONTINUE;
+    bool same = n == arr_n;
+    for (int i = 0; same && i < n; i++)
+        same = layout_same(&l[i], &arr[i]);
+    free(l);
+    if (!same)
+        refresh_displays();
+    return G_SOURCE_CONTINUE;
+}
+
+static GtkWidget *extend_button, *mirror_button, *mode_row;
+
+static void
+on_mirror(GtkToggleButton *b, gpointer data)
+{
+    if (updating || !gtk_toggle_button_get_active(b))
+        return;
+    bool mirror = GPOINTER_TO_INT(data);
+    xpctl_layout *before;
+    int n;
+    if (xpctl_layout_get(x, &before, &n) < 0) {
+        show_error(xpctl_error(x));
+        return;
+    }
+    if (xpctl_display_mirror(x, mirror) < 0) {
+        show_error(xpctl_error(x));
+    } else {
+        clear_error();
+        /* asks to keep it, like the others (nothing more to apply) */
+        if (!undo_layout) {
+            undo_layout = before;
+            undo_n = n;
+            before = NULL;
+        }
+        confirm_left = CONFIRM_SECONDS;
+        confirm_text();
+        gtk_widget_set_visible(confirm_bar, TRUE);
+        if (!confirm_timer)
+            confirm_timer = g_timeout_add_seconds(1, on_confirm_tick, NULL);
+    }
+    free(before);
+    g_idle_add(refresh_displays_idle, NULL);
+}
+
 static GtkWidget *
 arrange_widget(void)
 {
+    g_timeout_add_seconds(2, on_layout_watch, NULL);
+    mode_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(mode_row, "linked");
+    gtk_widget_set_halign(mode_row, GTK_ALIGN_CENTER);
+    extend_button = gtk_toggle_button_new_with_label("Extend");
+    mirror_button = gtk_toggle_button_new_with_label("Mirror");
+    gtk_widget_set_tooltip_text(extend_button, "One desktop across the displays");
+    gtk_widget_set_tooltip_text(mirror_button, "The same picture on every display");
+    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(mirror_button),
+                                GTK_TOGGLE_BUTTON(extend_button));
+    g_signal_connect(extend_button, "toggled", G_CALLBACK(on_mirror), GINT_TO_POINTER(0));
+    g_signal_connect(mirror_button, "toggled", G_CALLBACK(on_mirror), GINT_TO_POINTER(1));
+    gtk_box_append(GTK_BOX(mode_row), extend_button);
+    gtk_box_append(GTK_BOX(mode_row), mirror_button);
     arrange_area = gtk_drawing_area_new();
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(arrange_area), 220);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(arrange_area), arrange_draw, NULL, NULL);
@@ -434,7 +536,10 @@ arrange_widget(void)
     gtk_widget_add_controller(arrange_area, GTK_EVENT_CONTROLLER(drag));
     GtkWidget *frame = gtk_frame_new(NULL);
     gtk_frame_set_child(GTK_FRAME(frame), arrange_area);
-    return frame;
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_append(GTK_BOX(box), mode_row);
+    gtk_box_append(GTK_BOX(box), frame);
+    return box;
 }
 
 typedef struct {
@@ -712,7 +817,9 @@ layout_rows(GtkWidget *box, GtkWidget *frame, const xpctl_layout *l)
     gtk_check_button_set_active(GTK_CHECK_BUTTON(prim), l->primary);
     gtk_widget_set_sensitive(prim, l->enabled && !l->primary);
     g_signal_connect(prim, "toggled", G_CALLBACK(on_primary), NULL);
-    gtk_box_append(GTK_BOX(box), row("Main display (panels and new windows)", prim));
+    gtk_box_append(GTK_BOX(box), row(l->primary
+        ? "Main display: this one (to move it, tick it on another display)"
+        : "Main display (panels and new windows)", prim));
 }
 static void
 refresh_displays(void)
@@ -741,6 +848,10 @@ refresh_displays(void)
             ? "Drag a monitor to where it stands; it snaps to the edges of the others"
             : NULL);
         gtk_widget_queue_draw(arrange_area);
+        gtk_widget_set_visible(mode_row, on > 1);
+        bool mirrored = xpctl_layout_mirrored(arr, arr_n);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mirrored ? mirror_button : extend_button),
+                                     TRUE);
     }
     for (int i = 0; i < n; i++) {
         if (!o[i].connected)

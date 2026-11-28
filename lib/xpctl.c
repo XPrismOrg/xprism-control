@@ -1589,3 +1589,152 @@ xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap)
             list[j].y -= miny;
         }
 }
+
+static int
+extend_cmp(const void *a, const void *b)
+{
+    const xpctl_layout *p = a, *q = b;
+    if (p->primary != q->primary)
+        return p->primary ? -1 : 1;
+    if (p->x != q->x)
+        return p->x < q->x ? -1 : 1;
+    return strcmp(p->name, q->name);
+}
+
+void
+xpctl_layout_extend(xpctl_layout *list, int n)
+{
+    xpctl_layout *order = malloc((n ? n : 1) * sizeof(*order));
+    if (!order)
+        return;
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (list[i].enabled)
+            order[k++] = list[i];
+    qsort(order, k, sizeof(*order), extend_cmp);
+    int at = 0;
+    for (int j = 0; j < k; j++)
+        for (int i = 0; i < n; i++)
+            if (!strcmp(list[i].name, order[j].name)) {
+                int w, h;
+                xpctl_layout_size(&list[i], &w, &h);
+                list[i].x = at;
+                list[i].y = 0;
+                at += w;
+            }
+    free(order);
+}
+
+bool
+xpctl_layout_mirrored(const xpctl_layout *list, int n)
+{
+    const xpctl_layout *first = NULL;
+    int on = 0;
+    for (int i = 0; i < n; i++) {
+        if (!list[i].enabled)
+            continue;
+        on++;
+        int w, h, fw, fh;
+        xpctl_layout_size(&list[i], &w, &h);
+        if (!first) {
+            first = &list[i];
+            continue;
+        }
+        xpctl_layout_size(first, &fw, &fh);
+        if (list[i].x != first->x || list[i].y != first->y || w != fw || h != fh)
+            return false;
+    }
+    return on > 1;
+}
+
+int
+xpctl_display_mirror(xpctl *x, bool mirror)
+{
+    xpctl_layout *l;
+    int n;
+    if (xpctl_layout_get(x, &l, &n) < 0)
+        return -1;
+    int on = 0;
+    for (int i = 0; i < n; i++)
+        on += l[i].enabled;
+    if (on < 2) {
+        free(l);
+        return fail(x, "mirroring needs two displays turned on");
+    }
+    int ret = -1;
+    if (mirror) {
+        /* the largest size every enabled output has */
+        xpctl_mode **modes = calloc(n, sizeof(*modes));
+        int *nm = calloc(n, sizeof(*nm));
+        if (!modes || !nm) {
+            fail(x, "out of memory");
+            goto mirror_out;
+        }
+        for (int i = 0; i < n; i++)
+            if (l[i].enabled && xpctl_output_modes(x, l[i].name, &modes[i], &nm[i]) < 0)
+                goto mirror_out;
+        int ref = -1;
+        for (int i = 0; i < n && ref < 0; i++)
+            if (l[i].enabled)
+                ref = i;
+        int bw = 0, bh = 0;
+        for (int m = 0; m < nm[ref]; m++) {
+            int w = modes[ref][m].width, h = modes[ref][m].height;
+            if ((long) w * h <= (long) bw * bh)
+                continue;
+            bool all = true;
+            for (int i = 0; i < n && all; i++) {
+                if (!l[i].enabled)
+                    continue;
+                bool has = false;
+                for (int k = 0; k < nm[i] && !has; k++)
+                    has = modes[i][k].width == w && modes[i][k].height == h;
+                all = has;
+            }
+            if (all) {
+                bw = w;
+                bh = h;
+            }
+        }
+        if (!bw) {
+            fail(x, "the displays have no resolution in common");
+            goto mirror_out;
+        }
+        for (int i = 0; i < n; i++)
+            if (l[i].enabled) {
+                l[i].width = bw;
+                l[i].height = bh;
+                l[i].refresh = 0;       /* the fastest at that size */
+                l[i].rotation = 0;
+                l[i].x = l[i].y = 0;
+            }
+        ret = xpctl_layout_apply(x, l, n);
+mirror_out:
+        for (int i = 0; modes && i < n; i++)
+            free(modes[i]);
+        free(modes);
+        free(nm);
+    } else {
+        /* mirroring may have put an output in a smaller mode than it
+           wants: back to its preferred one */
+        if (xpctl_layout_mirrored(l, n))
+            for (int i = 0; i < n; i++) {
+                xpctl_mode *m;
+                int nm;
+                if (!l[i].enabled || xpctl_output_modes(x, l[i].name, &m, &nm) < 0)
+                    continue;
+                for (int k = 0; k < nm; k++)
+                    if (m[k].preferred) {
+                        l[i].width = m[k].width;
+                        l[i].height = m[k].height;
+                        l[i].refresh = 0;
+                        break;
+                    }
+                free(m);
+            }
+        xpctl_layout_extend(l, n);
+        ret = xpctl_layout_apply(x, l, n);
+    }
+    free(l);
+    return ret;
+}

@@ -23,6 +23,8 @@ usage(FILE *f)
 "  status                          the server and what it offers\n"
 "  displays                        outputs, their modes and colour settings\n"
 "  displays save|restore           remember the layout / put it back\n"
+"  displays mirror|extend          the same picture on every display, or one\n"
+"                                  desktop across them side by side\n"
 "  modes OUTPUT                    the resolutions and rates an output offers\n"
 "  display OUTPUT mode WxH[@HZ]    resolution and refresh rate (fastest if no HZ)\n"
 "  display OUTPUT position X Y     where it sits on the screen\n"
@@ -133,6 +135,13 @@ cmd_displays_saved(const char *what)
         if (r < 0)
             return die();
         printf("saved to %s\n", xpctl_layout_path());
+        return 0;
+    }
+    if (!strcmp(what, "mirror") || !strcmp(what, "extend")) {
+        bool mirror = !strcmp(what, "mirror");
+        if (xpctl_display_mirror(x, mirror) < 0)
+            return die();
+        printf("%s\n", mirror ? "mirrored" : "extended");
         return 0;
     }
     if (!strcmp(what, "restore")) {

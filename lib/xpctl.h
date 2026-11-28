@@ -108,6 +108,20 @@ void xpctl_layout_size(const xpctl_layout *l, int *w, int *h);
    the list; xpctl_layout_apply sets it. */
 void xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap);
 
+/* Extend: the enabled outputs side by side, left to right, the primary
+   first and then as they were (by x, then name), tops lined up. Only
+   changes the list. */
+void xpctl_layout_extend(xpctl_layout *list, int n);
+
+/* true if every enabled output shows the same part of the screen */
+bool xpctl_layout_mirrored(const xpctl_layout *list, int n);
+
+/* Mirror (true): every connected, enabled output at 0,0 in the largest
+   resolution all of them have, each at its fastest rate for it.
+   Extend (false): side by side as xpctl_layout_extend, each in the mode
+   it has (its preferred one if mirroring had put it in another). */
+int xpctl_display_mirror(xpctl *x, bool mirror);
+
 /* Sets the listed outputs; outputs not listed keep what they have. The
    screen is resized to fit. Refuses to turn every output off. */
 int xpctl_layout_apply(xpctl *x, const xpctl_layout *list, int n);
