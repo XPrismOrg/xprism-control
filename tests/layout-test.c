@@ -29,9 +29,20 @@ main(void)
     xpctl_layout_place(a, 2, 1, 1910, 70, 50);
     assert(a[1].x == 1920 && a[1].y == 1080 - 1024);
 
-    /* far from any edge: stays where it was dropped */
-    xpctl_layout_place(a, 2, 1, 2500, 300, 50);
-    assert(a[1].x == 2500 && a[1].y == 300);
+    /* away from the other: moved against its nearest side, keeping its
+       height (300 is still beside it) */
+    xpctl_layout_place(a, 2, 1, 2500, 30, 10);
+    assert(a[1].x == 1920 && a[1].y == 30);
+    /* slid no further than lined up with an end: bottoms lined up */
+    xpctl_layout_place(a, 2, 1, 2500, 300, 10);
+    assert(a[1].x == 1920 && a[1].y == 1080 - 1024);
+    /* far below and right: below it, right edges lined up */
+    xpctl_layout_place(a, 2, 1, 2500, 3000, 10);
+    assert(a[1].x == 1920 - 1280 && a[1].y == 1080);
+    /* only a corner in common is not touching */
+    int sx, sy;
+    xpctl_layout_snap(a, 2, 1, 1920, 1080, 0, &sx, &sy);
+    assert(!(sx == 1920 && sy == 1080));
 
     /* left of the other: the layout shifts to start at 0,0 */
     xpctl_layout_place(a, 2, 1, -1300, 10, 50);
