@@ -320,20 +320,6 @@ arrange_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer 
                 bx += arr_dx;
                 by += arr_dy;
             }
-            double r = 6;
-            cairo_new_sub_path(cr);
-            cairo_arc(cr, bx + bw - r, by + r, r, -G_PI / 2, 0);
-            cairo_arc(cr, bx + bw - r, by + bh - r, r, 0, G_PI / 2);
-            cairo_arc(cr, bx + r, by + bh - r, r, G_PI / 2, G_PI);
-            cairo_arc(cr, bx + r, by + r, r, G_PI, 3 * G_PI / 2);
-            cairo_close_path(cr);
-            /* the main display a little stronger */
-            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, arr[i].primary ? 0.85 : 0.55);
-            cairo_fill_preserve(cr);
-            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, 1);
-            cairo_set_line_width(cr, i == arr_drag ? 3 : 1.5);
-            cairo_stroke(cr);
-
             /* a box another one covers exactly (mirrored): drawn once,
                with both names */
             bool covered = false;
@@ -354,13 +340,37 @@ arrange_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer 
                 g_string_free(names, TRUE);
                 continue;
             }
+            double r = 6;
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, bx + bw - r, by + r, r, -G_PI / 2, 0);
+            cairo_arc(cr, bx + bw - r, by + bh - r, r, 0, G_PI / 2);
+            cairo_arc(cr, bx + r, by + bh - r, r, G_PI / 2, G_PI);
+            cairo_arc(cr, bx + r, by + r, r, G_PI, 3 * G_PI / 2);
+            cairo_close_path(cr);
+            /* the main display a little stronger */
+            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, arr[i].primary ? 0.9 : 0.6);
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgba(cr, 0.21, 0.52, 0.89, 1);
+            cairo_set_line_width(cr, i == arr_drag ? 3 : 1.5);
+            cairo_stroke(cr);
+
             char *title = i == arr_drag || !names->len
                 ? g_strdup(arr[i].monitor[0] ? arr[i].monitor : arr[i].name)
                 : g_strdup(names->str);
             g_string_free(names, TRUE);
+            bool any_primary = arr[i].primary;
+            for (int j = 0; j < arr_n; j++) {
+                int jw, jh;
+                xpctl_layout_size(&arr[j], &jw, &jh);
+                if (arr[j].enabled && arr[j].primary && arr[j].x == arr[i].x &&
+                    arr[j].y == arr[i].y && jw == w && jh == h && j != arr_drag)
+                    any_primary = true;
+            }
             char *sub = arr[i].monitor[0]
-                ? g_strdup_printf("%s · %d×%d", arr[i].name, arr[i].width, arr[i].height)
-                : g_strdup_printf("%d×%d", arr[i].width, arr[i].height);
+                ? g_strdup_printf("%s · %d×%d%s", arr[i].name, arr[i].width, arr[i].height,
+                                  any_primary ? " · main" : "")
+                : g_strdup_printf("%d×%d%s", arr[i].width, arr[i].height,
+                                  any_primary ? " · main" : "");
             cairo_text_extents_t te;
             cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
                                    CAIRO_FONT_WEIGHT_BOLD);
@@ -621,20 +631,41 @@ on_rotation(GObject *dd, GParamSpec *ps, gpointer data)
                       GINT_TO_POINTER(rotations[i]));
 }
 
-static void
-edit_primary(xpctl_layout *l, gpointer arg)
-{
-    (void) arg;
-    l->primary = true;
-}
 
+/* the main display: set at once, nothing to confirm (it cannot leave a
+   monitor dark), and saved unless another change waits to be kept */
 static void
-on_primary(GtkCheckButton *c, gpointer data)
+on_primary(GtkButton *b, gpointer data)
 {
     (void) data;
-    if (updating || !gtk_check_button_get_active(c))
+    const char *name = g_object_get_data(G_OBJECT(b), "output");
+    xpctl_layout want = { 0 };
+    xpctl_layout *l;
+    int n;
+    if (xpctl_layout_get(x, &l, &n) < 0) {
+        show_error(xpctl_error(x));
         return;
-    change_output(g_object_get_data(G_OBJECT(c), "output"), edit_primary, NULL);
+    }
+    for (int i = 0; i < n; i++)
+        if (!strcmp(l[i].name, name))
+            want = l[i];
+    want.primary = true;
+    if (!want.name[0] || xpctl_layout_apply(x, &want, 1) < 0) {
+        show_error(want.name[0] ? xpctl_error(x) : "that display is gone");
+    } else {
+        clear_error();
+        /* a pending "keep?" going back must not undo this */
+        for (int i = 0; i < undo_n; i++)
+            undo_layout[i].primary = !strcmp(undo_layout[i].name, name);
+        if (!undo_layout) {
+            free(l);
+            l = NULL;
+            if (xpctl_layout_get(x, &l, &n) == 0 && xpctl_layout_save(x, NULL, l, n) < 0)
+                show_error(xpctl_error(x));
+        }
+    }
+    free(l);
+    g_idle_add(refresh_displays_idle, NULL);
 }
 
 static void
@@ -813,13 +844,15 @@ layout_rows(GtkWidget *box, GtkWidget *frame, const xpctl_layout *l)
     gtk_widget_set_sensitive(pos, l->enabled);
     gtk_box_append(GTK_BOX(box), row("Position", pos));
 
-    GtkWidget *prim = named(gtk_check_button_new(), l->name, NULL);
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(prim), l->primary);
-    gtk_widget_set_sensitive(prim, l->enabled && !l->primary);
-    g_signal_connect(prim, "toggled", G_CALLBACK(on_primary), NULL);
-    gtk_box_append(GTK_BOX(box), row(l->primary
-        ? "Main display: this one (to move it, tick it on another display)"
-        : "Main display (panels and new windows)", prim));
+    GtkWidget *prim;
+    if (l->primary) {
+        prim = label("This is the main display", "dim-label");
+    } else {
+        prim = named(gtk_button_new_with_label("Make this the main display"), l->name, NULL);
+        g_signal_connect(prim, "clicked", G_CALLBACK(on_primary), NULL);
+        gtk_widget_set_sensitive(prim, l->enabled);
+    }
+    gtk_box_append(GTK_BOX(box), row("Main display (panels and new windows go here)", prim));
 }
 static void
 refresh_displays(void)
