@@ -988,6 +988,35 @@ xpctl_output_modes(xpctl *x, const char *name, xpctl_mode **modes, int *n)
     return 0;
 }
 
+/* the monitor name descriptor (0xFC) of an output's EDID */
+static void
+edid_name(xpctl *x, xcb_randr_output_t output, char *out, size_t size)
+{
+    out[0] = 0;
+    xcb_atom_t edid = atom(x, "EDID", true);
+    if (!edid)
+        return;
+    xcb_randr_get_output_property_reply_t *r = xcb_randr_get_output_property_reply(x->c,
+        xcb_randr_get_output_property(x->c, output, edid, XCB_ATOM_ANY, 0, 64, 0, 0), NULL);
+    if (!r)
+        return;
+    const uint8_t *e = xcb_randr_get_output_property_data(r);
+    int len = xcb_randr_get_output_property_data_length(r);
+    for (int d = 54; r->format == 8 && d + 18 <= len && d <= 108; d += 18) {
+        const uint8_t *desc = e + d;
+        if (desc[0] || desc[1] || desc[2] || desc[3] != 0xFC)
+            continue;
+        size_t k = 0;
+        for (int c = 5; c < 18 && desc[c] != 0x0A && k + 1 < size; c++)
+            out[k++] = desc[c] >= 0x20 && desc[c] < 0x7F ? desc[c] : '?';
+        while (k && out[k - 1] == ' ')
+            k--;
+        out[k] = 0;
+        break;
+    }
+    free(r);
+}
+
 int
 xpctl_layout_get(xpctl *x, xpctl_layout **out, int *n)
 {
@@ -1016,6 +1045,7 @@ xpctl_layout_get(xpctl *x, xpctl_layout **out, int *n)
         }
         xpctl_layout *l = &list[k++];
         info_name(info, l->name, sizeof(l->name));
+        edid_name(x, r.outputs[i], l->monitor, sizeof(l->monitor));
         l->primary = r.outputs[i] == primary;
         if (info->crtc) {
             xcb_randr_get_crtc_info_reply_t *c = xcb_randr_get_crtc_info_reply(x->c,
@@ -1487,4 +1517,75 @@ xpctl_layout_restore(xpctl *x, const char *path)
     int ret = k ? xpctl_layout_apply(x, saved, k) : 0;
     free(saved);
     return ret;
+}
+
+/* ---- arranging (pure) ---------------------------------------------- */
+
+void
+xpctl_layout_size(const xpctl_layout *l, int *w, int *h)
+{
+    bool turned = l->rotation == 90 || l->rotation == 270;
+    *w = turned ? l->height : l->width;
+    *h = turned ? l->width : l->height;
+}
+
+/* the candidate closest to v within snap, or v */
+static int
+snap_to(int v, const int *cand, int ncand, int snap)
+{
+    int best = v, dist = snap + 1;
+    for (int i = 0; i < ncand; i++) {
+        int d = abs(cand[i] - v);
+        if (d < dist) {
+            dist = d;
+            best = cand[i];
+        }
+    }
+    return best;
+}
+
+void
+xpctl_layout_place(xpctl_layout *list, int n, int i, int x, int y, int snap)
+{
+    if (i < 0 || i >= n)
+        return;
+    int w, h;
+    xpctl_layout_size(&list[i], &w, &h);
+    /* this output's left (top) edge at: right of / left of / lined up
+       with each other output */
+    int cx[4 * 32], cy[4 * 32], nc = 0;
+    for (int j = 0; j < n && nc + 4 <= 4 * 32; j++) {
+        if (j == i || !list[j].enabled)
+            continue;
+        int ow, oh;
+        xpctl_layout_size(&list[j], &ow, &oh);
+        cx[nc] = list[j].x + ow;        /* right of it */
+        cy[nc] = list[j].y + oh;        /* below it */
+        cx[nc + 1] = list[j].x - w;     /* left of it */
+        cy[nc + 1] = list[j].y - h;     /* above it */
+        cx[nc + 2] = list[j].x;         /* left edges lined up */
+        cy[nc + 2] = list[j].y;
+        cx[nc + 3] = list[j].x + ow - w;        /* right edges lined up */
+        cy[nc + 3] = list[j].y + oh - h;
+        nc += 4;
+    }
+    list[i].x = snap_to(x, cx, nc, snap);
+    list[i].y = snap_to(y, cy, nc, snap);
+
+    int minx = 0, miny = 0;
+    bool first = true;
+    for (int j = 0; j < n; j++) {
+        if (!list[j].enabled)
+            continue;
+        if (first || list[j].x < minx)
+            minx = list[j].x;
+        if (first || list[j].y < miny)
+            miny = list[j].y;
+        first = false;
+    }
+    for (int j = 0; j < n; j++)
+        if (list[j].enabled) {
+            list[j].x -= minx;
+            list[j].y -= miny;
+        }
 }

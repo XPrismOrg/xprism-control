@@ -32,6 +32,8 @@ install_man('man/xprismctl.1')
 install_data('data/xprism-displays-restore.desktop',
   install_dir: get_option('sysconfdir') / 'xdg' / 'autostart')
 
+test('layout', executable('layout-test', 'tests/layout-test.c', dependencies: xpctl))
+
 xwin = executable('xwin', 'tests/xwin.c', dependencies: xcb)
 test('xprismctl', find_program('tests/run-tests.sh'),
   args: [xprismctl.full_path(), xwin.full_path()],
