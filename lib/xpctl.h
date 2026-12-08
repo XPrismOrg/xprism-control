@@ -34,8 +34,6 @@ typedef struct {
     uint32_t release;           /* the X release number */
     char version[24];           /* XPrism's YY.MM.NN[.PP], e.g. "26.11.01" */
     bool is_xprism;
-    bool compositor;            /* XPRISM-SCENE: the built-in compositor */
-    bool color;                 /* XPRISM-COLOR */
     bool namespaces;            /* X-NAMESPACE, as a session client */
     int namespaces_minor;       /* 1.N */
 } xpctl_server;
@@ -44,8 +42,6 @@ int xpctl_server_info(xpctl *x, xpctl_server *out);
 
 /* ---- displays ------------------------------------------------------ */
 
-enum { XPCTL_UNAVAILABLE = -1 };
-
 typedef struct {
     uint32_t id;                /* RandR output */
     char name[32];
@@ -53,14 +49,6 @@ typedef struct {
     bool enabled;               /* has a mode */
     int width, height;
     double refresh;             /* Hz */
-    /* each 0 or 1, or XPCTL_UNAVAILABLE where the driver has no such
-       setting for the output */
-    int hdr, wide_gamut, edr;
-    /* what the compositor shows on it (XPRISM-COLOR) */
-    bool color_known;
-    const char *primaries;      /* "sRGB", "Display P3", "BT.2020", ... */
-    const char *transfer;       /* "sRGB", "PQ", ... */
-    uint32_t ref_white, max_lum;        /* cd/m2 */
 } xpctl_output;
 
 /* *outs is malloc'd; free() it */
@@ -145,10 +133,6 @@ int xpctl_layout_load(const char *path, xpctl_layout **list, int *n);
 /* xpctl_layout_load + xpctl_layout_apply, for the outputs that are
    connected now (others in the file are skipped). */
 int xpctl_layout_restore(xpctl *x, const char *path);
-
-enum xpctl_setting { XPCTL_HDR, XPCTL_WIDE_GAMUT, XPCTL_EDR };
-const char *xpctl_setting_name(enum xpctl_setting s);     /* "hdr", ... */
-int xpctl_output_set(xpctl *x, const char *output, enum xpctl_setting s, bool on);
 
 /* ---- capabilities -------------------------------------------------- */
 

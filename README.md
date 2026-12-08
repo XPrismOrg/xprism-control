@@ -20,7 +20,6 @@ other settings last until the server stops, so to keep one, put it in
 
 | | Control panel | xprismctl |
 |---|---|---|
-| HDR, EDR and wide gamut per output | Displays | `displays`, `display OUTPUT edr on` |
 | Resolution, refresh rate, position, rotation | Displays (asks to keep, else goes back in 15 s) | `modes OUTPUT`, `display DP-1 mode 1920x1080@240`, `display OUTPUT position X Y` |
 | Arrangement: monitors dragged into place, snapping to each other | Displays | `display OUTPUT position X Y` |
 | Mirror or extend | Displays: Extend / Mirror | `displays mirror`, `displays extend` |
@@ -40,13 +39,10 @@ permissions.
 
 ```sh
 $ xprismctl status
-server       XPrism 26.11.02
-compositor   built in (XPRISM-SCENE)
-colour       managed (XPRISM-COLOR)
+server       XPrism 26.12.01
 namespaces   on (X-NAMESPACE 1.2)
 
-$ xprismctl display eDP-1 edr on
-eDP-1: edr on
+$ xprismctl display eDP-1 primary
 
 $ xprismctl namespace create browser clipboard.read clipboard.write
 created browser

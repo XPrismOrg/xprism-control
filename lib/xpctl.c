@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: MIT
  *
- * libxpctl (xpctl.h). Speaks four extensions with plain xcb:
+ * libxpctl (xpctl.h). Speaks three extensions with plain xcb:
  *
- *   RandR         outputs, modes, and the HDR, WIDE_GAMUT and EDR
- *                 output properties of XPrism's drivers
- *   XPRISM-COLOR  what the compositor shows on each output
+ *   RandR         outputs and modes
  *   X-NAMESPACE   namespaces, grants, clients and permission prompts
  *                 (wire format: xserver/Xext/namespace/namespaceproto.h)
  *   X-Resource    which clients are connected
@@ -44,14 +42,11 @@ enum {
 #define XNS_CLIENT_SOCKET       (1u << 0)
 #define XNS_CLIENT_PID          (1u << 1)
 
-/* XPRISM-COLOR */
-enum { XPC_GET_OUTPUT_COLOR_SPACE = 4 };
-
 struct xpctl {
     xcb_connection_t *c;
     xcb_window_t root;
-    uint8_t xns_op, xns_event, color_op;
-    bool have_xns, have_color, have_scene;
+    uint8_t xns_op, xns_event;
+    bool have_xns;
     int xns_minor;
     char error[256];
 };
@@ -165,9 +160,6 @@ xpctl_open(const char *display)
         return x;
     }
     x->root = xcb_setup_roots_iterator(xcb_get_setup(x->c)).data->root;
-    uint8_t dummy;
-    x->have_scene = query_ext(x, "XPRISM-SCENE", &dummy, NULL);
-    x->have_color = query_ext(x, "XPRISM-COLOR", &x->color_op, NULL);
     x->have_xns = query_ext(x, "X-NAMESPACE", &x->xns_op, &x->xns_event);
     if (x->have_xns) {
         uint16_t v[2] = { 1, 2 };
@@ -237,23 +229,12 @@ xpctl_server_info(xpctl *x, xpctl_server *out)
                  r / 1000 % 100, r / 100 % 10);
     else
         snprintf(out->version, sizeof(out->version), "%u", out->release);
-    out->compositor = x->have_scene;
-    out->color = x->have_color;
     out->namespaces = x->have_xns;
     out->namespaces_minor = x->xns_minor;
     return 0;
 }
 
 /* ---- displays ------------------------------------------------------ */
-
-static const char *const setting_props[] = { "HDR", "WIDE_GAMUT", "EDR" };
-static const char *const setting_names[] = { "hdr", "wide-gamut", "edr" };
-
-const char *
-xpctl_setting_name(enum xpctl_setting s)
-{
-    return setting_names[s];
-}
 
 static xcb_atom_t
 atom(xpctl *x, const char *name, bool only_if_exists)
@@ -263,60 +244,6 @@ atom(xpctl *x, const char *name, bool only_if_exists)
     xcb_atom_t a = r ? r->atom : XCB_NONE;
     free(r);
     return a;
-}
-
-/* An output's HDR / WIDE_GAMUT / EDR: 0 or 1, or XPCTL_UNAVAILABLE.
-   XPrism's modesetting driver uses INTEGER 0/1; Xvfb's EDR is a string,
-   the headroom or empty. */
-static int
-setting_value(xpctl *x, xcb_randr_output_t o, xcb_atom_t prop)
-{
-    if (prop == XCB_NONE)
-        return XPCTL_UNAVAILABLE;
-    xcb_randr_get_output_property_reply_t *r = xcb_randr_get_output_property_reply(x->c,
-        xcb_randr_get_output_property(x->c, o, prop, XCB_ATOM_ANY, 0, 16, 0, 0), NULL);
-    int v = XPCTL_UNAVAILABLE;
-    if (r && r->type == XCB_ATOM_INTEGER && r->format == 32 && r->num_items >= 1) {
-        int32_t i;
-        memcpy(&i, xcb_randr_get_output_property_data(r), 4);
-        v = i != 0;
-    } else if (r && r->type == XCB_ATOM_STRING && r->format == 8)
-        v = r->num_items > 0;
-    free(r);
-    return v;
-}
-
-static const char *
-primaries_name(int p)
-{
-    static const char *const names[] = { "custom", "sRGB", "Display P3", "BT.2020" };
-    return p >= 0 && p < 4 ? names[p] : "unknown";
-}
-
-static const char *
-transfer_name(int t)
-{
-    static const char *const names[] = { "sRGB", "gamma 2.2", "linear", "PQ", "HLG" };
-    return t >= 0 && t < 5 ? names[t] : "unknown";
-}
-
-static void
-output_color(xpctl *x, xpctl_output *o)
-{
-    if (!x->have_color)
-        return;
-    int xerr;
-    uint8_t *r = ext_request(x, x->color_op, XPC_GET_OUTPUT_COLOR_SPACE, &o->id, 4, true, &xerr);
-    if (!r)
-        return;
-    /* set (byte 1); primaries, transfer at 8; refWhite, minLum, maxLum
-       after eight chromaticity words */
-    o->color_known = true;
-    o->primaries = primaries_name(r[8]);
-    o->transfer = transfer_name(r[9]);
-    memcpy(&o->ref_white, r + 12 + 32, 4);
-    memcpy(&o->max_lum, r + 12 + 40, 4);
-    free(r);
 }
 
 int
@@ -331,10 +258,6 @@ xpctl_outputs(xpctl *x, xpctl_output **outs, int *n)
             xcb_randr_get_screen_resources_current(x->c, x->root), NULL);
     if (!res)
         return fail(x, "RandR is not available");
-    xcb_atom_t props[3];
-    for (int i = 0; i < 3; i++)
-        props[i] = atom(x, setting_props[i], true);
-
     int count = xcb_randr_get_screen_resources_current_outputs_length(res);
     xcb_randr_output_t *ids = xcb_randr_get_screen_resources_current_outputs(res);
     xcb_randr_mode_info_t *modes = xcb_randr_get_screen_resources_current_modes(res);
@@ -373,63 +296,10 @@ xpctl_outputs(xpctl *x, xpctl_output **outs, int *n)
             }
             free(info);
         }
-        o->hdr = setting_value(x, o->id, props[XPCTL_HDR]);
-        o->wide_gamut = setting_value(x, o->id, props[XPCTL_WIDE_GAMUT]);
-        o->edr = setting_value(x, o->id, props[XPCTL_EDR]);
-        output_color(x, o);
     }
     free(res);
     *outs = list;
     *n = count;
-    return 0;
-}
-
-int
-xpctl_output_set(xpctl *x, const char *name, enum xpctl_setting s, bool on)
-{
-    xpctl_output *list;
-    int n;
-    if (xpctl_outputs(x, &list, &n) < 0)
-        return -1;
-    xpctl_output *o = NULL;
-    for (int i = 0; i < n; i++)
-        if (!strcmp(list[i].name, name))
-            o = &list[i];
-    if (!o) {
-        free(list);
-        return fail(x, "no output %s", name);
-    }
-    int now = s == XPCTL_HDR ? o->hdr : s == XPCTL_WIDE_GAMUT ? o->wide_gamut : o->edr;
-    uint32_t id = o->id;
-    free(list);
-    if (now == XPCTL_UNAVAILABLE)
-        return fail(x, "%s has no %s setting", name, setting_names[s]);
-
-    xcb_atom_t prop = atom(x, setting_props[s], true);
-    xcb_randr_get_output_property_reply_t *cur = xcb_randr_get_output_property_reply(x->c,
-        xcb_randr_get_output_property(x->c, id, prop, XCB_ATOM_ANY, 0, 0, 0, 0), NULL);
-    bool string = cur && cur->type == XCB_ATOM_STRING;
-    free(cur);
-    xcb_void_cookie_t ck;
-    if (string) {
-        /* Xvfb's EDR: the headroom, or empty for none */
-        const char *v = on ? "4" : "";
-        ck = xcb_randr_change_output_property_checked(x->c, id, prop, XCB_ATOM_STRING, 8,
-                                                      XCB_PROP_MODE_REPLACE, strlen(v), v);
-    } else {
-        int32_t v = on;
-        ck = xcb_randr_change_output_property_checked(x->c, id, prop, XCB_ATOM_INTEGER, 32,
-                                                      XCB_PROP_MODE_REPLACE, 1, &v);
-    }
-    xcb_generic_error_t *err = xcb_request_check(x->c, ck);
-    if (err) {
-        int code = err->error_code;
-        free(err);
-        if (code == 10)
-            return fail(x, "not allowed to change the display settings");
-        return fail(x, "%s cannot turn %s %s (the monitor or driver cannot)",
-                    name, setting_names[s], on ? "on" : "off");
-    }
     return 0;
 }
 
