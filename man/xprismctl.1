@@ -1,4 +1,4 @@
-.TH XPRISMCTL 1 "November 2026" "xprism-control 26.11.01"
+.TH XPRISMCTL 1 "December 2026" "xprism-control 26.12.01"
 .SH NAME
 xprismctl \- XPrism's settings from the terminal
 .SH SYNOPSIS
@@ -7,12 +7,11 @@ xprismctl \- XPrism's settings from the terminal
 .SH DESCRIPTION
 .B xprismctl
 shows and changes the runtime settings of the XPrism X server: the
-colour settings of each output, the namespaces applications are confined
+displays, the namespaces applications are confined
 to, what each namespace may do, and permission prompts.
 .PP
-Changes last until the server exits. To keep them, put them in
-.BR xorg.conf (5)
-(HDR, EDR, WideGamut) or in the server's namespace configuration file.
+Changes last until the server exits, except a saved display layout. To keep
+namespaces, put them in the server's namespace configuration file.
 .PP
 Namespaces, apps and prompts use the X-NAMESPACE extension, which XPrism
 offers only to clients of the session (the root namespace), i.e. with the
@@ -22,12 +21,10 @@ Confined applications cannot use them.
 .SH COMMANDS
 .TP
 .B status
-The server, its version, and whether the compositor, colour management
-and namespaces are available.
+The server, its version, and whether namespaces are available.
 .TP
 .B displays
-Each output: its mode, the HDR, EDR and wide gamut settings (\- where the
-driver has none), what the compositor shows on it, and where it is.
+Each output: its mode, and where it is.
 .TP
 \fBdisplays save\fP|\fBrestore\fP
 Write the current layout (mode, refresh rate, position, rotation, primary) to
@@ -54,9 +51,6 @@ The output panels and new windows go to.
 Turning an output on uses its preferred mode, right of the others. Turning
 the last one off is refused. If the driver refuses a change, the old layout
 is put back.
-.TP
-\fBdisplay\fP \fIoutput\fP \fBhdr\fP|\fBedr\fP|\fBwide-gamut\fP \fBon\fP|\fBoff\fP
-Change a setting of an output.
 .TP
 .B apps
 Connected applications: their namespace, application id or command, process
@@ -92,7 +86,7 @@ prompts at a time.
 0 on success, 1 when the server refused or is unreachable, 2 for bad usage.
 .SH EXAMPLES
 .nf
-xprismctl display eDP-1 edr on
+xprismctl display DP-1 mode 1920x1080@240
 xprismctl namespace create browser clipboard.read clipboard.write
 xprismctl revoke browser clipboard.read
 xprismctl namespace delete browser \-\-close\-apps

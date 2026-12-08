@@ -4,7 +4,7 @@
  *
  * Four pages, each a thin view over libxpctl:
  *   Displays     resolution, refresh rate, position, rotation, primary,
- *                on/off; HDR, EDR and wide gamut per output
+ *                on/off
  *   Namespaces   create, delete, and choose what each may do
  *   Apps         connected applications (refreshed every two seconds)
  *   Prompts      answer confined applications' permission requests
@@ -99,46 +99,6 @@ grants_text(uint32_t g, bool admin)
 /* ---- Displays ------------------------------------------------------ */
 
 static void refresh_displays(void);
-
-static gboolean
-on_setting(GtkSwitch *sw, gboolean on, gpointer data)
-{
-    if (updating)
-        return FALSE;
-    enum xpctl_setting s = GPOINTER_TO_INT(data);
-    const char *output = g_object_get_data(G_OBJECT(sw), "output");
-    if (xpctl_output_set(x, output, s, on) < 0) {
-        show_error(xpctl_error(x));
-        refresh_displays();
-        return TRUE;            /* keep the switch where it was */
-    }
-    clear_error();
-    gtk_switch_set_state(sw, on);
-    refresh_displays();
-    return TRUE;
-}
-
-static GtkWidget *
-setting_row(const xpctl_output *o, enum xpctl_setting s, const char *title, const char *what,
-            int value)
-{
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_set_hexpand(text, TRUE);
-    gtk_box_append(GTK_BOX(text), label(title, NULL));
-    gtk_box_append(GTK_BOX(text), label(value == XPCTL_UNAVAILABLE
-                                        ? "Not available on this output" : what,
-                                        "dim-label"));
-    gtk_box_append(GTK_BOX(row), text);
-    GtkWidget *sw = gtk_switch_new();
-    gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
-    gtk_switch_set_active(GTK_SWITCH(sw), value == 1);
-    gtk_widget_set_sensitive(sw, value != XPCTL_UNAVAILABLE);
-    g_object_set_data_full(G_OBJECT(sw), "output", g_strdup(o->name), g_free);
-    g_signal_connect(sw, "state-set", G_CALLBACK(on_setting), GINT_TO_POINTER(s));
-    gtk_box_append(GTK_BOX(row), sw);
-    return row;
-}
 
 
 /* Layout changes are applied at once and confirmed like on other systems:
@@ -939,27 +899,6 @@ refresh_displays(void)
             g_object_set_data(G_OBJECT(on), "modes", g_object_get_data(G_OBJECT(frame), "modes"));
             g_signal_connect(on, "state-set", G_CALLBACK(on_enabled), NULL);
         }
-        if (o[i].color_known) {
-            char *shows;
-            if (!strcmp(o[i].transfer, "PQ") || !strcmp(o[i].transfer, "HLG"))
-                shows = g_strdup_printf("Shows %s %s, up to %u cd/m²", o[i].primaries,
-                                        o[i].transfer, o[i].max_lum);
-            else if (o[i].max_lum > o[i].ref_white && o[i].ref_white)
-                shows = g_strdup_printf("Shows %s with EDR: highlights up to %.1f× white",
-                                        o[i].primaries,
-                                        (double) o[i].max_lum / o[i].ref_white);
-            else
-                shows = g_strdup_printf("Shows %s", o[i].primaries);
-            gtk_box_append(GTK_BOX(box), label(shows, "dim-label"));
-            g_free(shows);
-        }
-        gtk_box_append(GTK_BOX(box), setting_row(&o[i], XPCTL_HDR, "HDR",
-            "Send HDR (BT.2020 PQ) to the monitor", o[i].hdr));
-        gtk_box_append(GTK_BOX(box), setting_row(&o[i], XPCTL_EDR, "Extended dynamic range",
-            "Raise the backlight for HDR content, keep everything else as bright as now",
-            o[i].edr));
-        gtk_box_append(GTK_BOX(box), setting_row(&o[i], XPCTL_WIDE_GAMUT, "Wide gamut",
-            "Use the monitor's full colour range", o[i].wide_gamut));
         gtk_frame_set_child(GTK_FRAME(frame), box);
         gtk_box_append(GTK_BOX(displays_box), frame);
     }
@@ -1329,8 +1268,6 @@ overview_page(void)
     gtk_box_append(GTK_BOX(p), label(ver, "heading"));
     g_free(ver);
     const struct { bool on; const char *yes, *no; } facts[] = {
-        { s.compositor, "Built-in compositor: on", "Built-in compositor: off" },
-        { s.color, "Colour management: on", "Colour management: off" },
         { s.namespaces, "Namespaces: on — applications can be confined",
           "Namespaces: not available here" },
     };
@@ -1401,8 +1338,7 @@ activate(GtkApplication *app, gpointer data)
 
     GtkWidget *d = page("Displays",
         "Resolution, refresh rate and placement of each monitor. Changes you keep are "
-        "saved and come back at the next login (xprismctl displays restore). HDR, EDR and "
-        "wide gamut last until the server restarts; for good, set them in xorg.conf.");
+        "saved and come back at the next login (xprismctl displays restore).");
     confirm_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     confirm_label = label("", "heading");
     gtk_widget_set_hexpand(confirm_label, TRUE);

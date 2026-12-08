@@ -50,7 +50,7 @@ fails_with() {  # fails_with NAME STATUS REGEX COMMAND...
 
 check status            "namespaces +on \(X-NAMESPACE 1\.2\)" "$ctl" status
 check status-xprism     "^server +XPrism [0-9]{2}\.(0[1-9]|1[0-2])\.[0-9]{2}"                    "$ctl" status
-check displays          "^screen +1280x800 +-"                  "$ctl" displays
+check displays          "^screen +1280x800 +\+0\+0"            "$ctl" displays
 check namespaces        "^sandbox +0 "                        "$ctl" namespaces
 check root-everything   "^root .*everything"                  "$ctl" namespaces
 check create            "created web"                         "$ctl" namespace create web clipboard.read --transient

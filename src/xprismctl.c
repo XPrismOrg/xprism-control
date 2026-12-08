@@ -21,7 +21,7 @@ usage(FILE *f)
 "Usage: xprismctl [-d DISPLAY] COMMAND\n"
 "\n"
 "  status                          the server and what it offers\n"
-"  displays                        outputs, their modes and colour settings\n"
+"  displays                        outputs and their modes\n"
 "  displays save|restore           remember the layout / put it back\n"
 "  displays mirror|extend          the same picture on every display, or one\n"
 "                                  desktop across them side by side\n"
@@ -31,7 +31,6 @@ usage(FILE *f)
 "  display OUTPUT rotate normal|left|inverted|right\n"
 "  display OUTPUT primary          the output panels and new windows go to\n"
 "  display OUTPUT on|off\n"
-"  display OUTPUT SETTING on|off   SETTING: hdr, edr or wide-gamut\n"
 "  apps                            connected applications and their namespaces\n"
 "  namespaces                      namespaces and what each may do\n"
 "  namespace create NAME [CAP...] [--transient]\n"
@@ -71,12 +70,6 @@ print_grants(uint32_t g, bool admin)
         }
 }
 
-static const char *
-onoff(int v)
-{
-    return v == XPCTL_UNAVAILABLE ? "-" : v ? "on" : "off";
-}
-
 /* ---- commands ------------------------------------------------------ */
 
 static int
@@ -86,8 +79,6 @@ cmd_status(void)
     if (xpctl_server_info(x, &s) < 0)
         return die();
     printf("server       %s %s\n", s.vendor, s.version);
-    printf("compositor   %s\n", s.compositor ? "built in (XPRISM-SCENE)" : "none built in");
-    printf("colour       %s\n", s.color ? "managed (XPRISM-COLOR)" : "not managed");
     if (s.namespaces)
         printf("namespaces   on (X-NAMESPACE 1.%d)\n", s.namespaces_minor);
     else
@@ -163,8 +154,7 @@ cmd_displays(void)
     xpctl_layout *lay = NULL;
     int nlay = 0;
     xpctl_layout_get(x, &lay, &nlay);
-    printf("%-10s %-20s %-4s %-4s %-10s %-24s %s\n", "OUTPUT", "MODE", "HDR", "EDR",
-           "WIDE-GAMUT", "SHOWS", "WHERE");
+    printf("%-10s %-20s %s\n", "OUTPUT", "MODE", "WHERE");
     for (int i = 0; i < n; i++) {
         char mode[32] = "off";
         if (!o[i].connected)
@@ -174,24 +164,12 @@ cmd_displays(void)
                      o[i].refresh);
         else if (o[i].enabled)
             snprintf(mode, sizeof(mode), "%dx%d", o[i].width, o[i].height);
-        char shows[96] = "-";
-        if (o[i].color_known) {
-            if (!strcmp(o[i].transfer, "PQ") || !strcmp(o[i].transfer, "HLG"))
-                snprintf(shows, sizeof(shows), "%s %s, %u cd/m2 peak", o[i].primaries,
-                         o[i].transfer, o[i].max_lum);
-            else if (o[i].max_lum > o[i].ref_white)
-                snprintf(shows, sizeof(shows), "%s, EDR up to %.1fx", o[i].primaries,
-                         (double) o[i].max_lum / o[i].ref_white);
-            else
-                snprintf(shows, sizeof(shows), "%s", o[i].primaries);
-        }
         char where[64] = "-";
         for (int j = 0; j < nlay; j++)
             if (!strcmp(lay[j].name, o[i].name) && lay[j].enabled)
                 snprintf(where, sizeof(where), "+%d+%d %s%s", lay[j].x, lay[j].y,
                          rotation_name(lay[j].rotation), lay[j].primary ? " primary" : "");
-        printf("%-10s %-20s %-4s %-4s %-10s %-24s %s\n", o[i].name, mode, onoff(o[i].hdr),
-               onoff(o[i].edr), onoff(o[i].wide_gamut), shows, where);
+        printf("%-10s %-20s %s\n", o[i].name, mode, where);
     }
     free(lay);
     free(o);
@@ -355,30 +333,7 @@ cmd_display(int argc, char **argv)
         return change_layout(argv[0], edit_on, NULL);
     if (argc == 2 && !strcmp(argv[1], "off"))
         return change_layout(argv[0], edit_off, NULL);
-    if (argc != 3)
-        return usage(stderr), 2;
-    enum xpctl_setting s;
-    if (!strcasecmp(argv[1], "hdr"))
-        s = XPCTL_HDR;
-    else if (!strcasecmp(argv[1], "edr"))
-        s = XPCTL_EDR;
-    else if (!strcasecmp(argv[1], "wide-gamut"))
-        s = XPCTL_WIDE_GAMUT;
-    else {
-        fprintf(stderr, "xprismctl: no setting %s (hdr, edr, wide-gamut)\n", argv[1]);
-        return 2;
-    }
-    bool on;
-    if (!strcmp(argv[2], "on"))
-        on = true;
-    else if (!strcmp(argv[2], "off"))
-        on = false;
-    else
-        return usage(stderr), 2;
-    if (xpctl_output_set(x, argv[0], s, on) < 0)
-        return die();
-    printf("%s: %s %s\n", argv[0], xpctl_setting_name(s), on ? "on" : "off");
-    return 0;
+    return usage(stderr), 2;
 }
 
 static int
